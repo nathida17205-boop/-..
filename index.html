@@ -1,0 +1,1840 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>AR นักสำรวจน้อย: แยกสิ่งมีชีวิต</title>
+    <!-- โหลด Google Font "Mali" และ "Mitr" สำหรับเด็ก ป.1 -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Mali:wght@500;600;700&family=Mitr:wght@400;500;600&display=swap" rel="stylesheet">
+    
+    <!-- โหลด Three.js ผ่าน CDN -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- โหลด MediaPipe Hands & Camera Utils ผ่าน CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+            -webkit-user-select: none;
+            font-family: 'Mali', 'Mitr', sans-serif;
+        }
+
+        body, html {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #0f172a;
+        }
+
+        /* พื้นที่แสดงผลหลักแบบเต็มหน้าจอ */
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            overflow: hidden;
+        }
+
+        /* วิดีโอจากกล้องเว็บแคมแบบกลับด้าน (Mirror) */
+        #webcam-video {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1);
+            z-index: 1;
+        }
+
+        /* Canvas สำหรับวาดจุดโครงกระดูกมือ (Mirror ให้ตรงกับวิดีโอ) */
+        #skeleton-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            transform: scaleX(-1);
+            pointer-events: none;
+            z-index: 2;
+        }
+
+        /* Canvas สำหรับกราฟิก 3D Three.js */
+        #three-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 4;
+        }
+
+        /* แบ่งโซนพื้นที่ AR 3 โซน (25% / 50% / 25%) */
+        #zones-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            pointer-events: none;
+            z-index: 3;
+        }
+
+        .zone {
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding-top: 84px;
+            transition: background-color 0.25s ease;
+        }
+
+        /* โซนซ้าย: สิ่งมีชีวิต (25%) */
+        .zone-left {
+            width: 25%;
+            background: rgba(134, 239, 172, 0.25);
+            border-right: 4px dashed #4ade80;
+        }
+
+        /* โซนกลาง: พื้นที่ปล่อยฟองสบู่ (50%) */
+        .zone-center {
+            width: 50%;
+            background: transparent;
+        }
+
+        /* โซนขวา: สิ่งไม่มีชีวิต (25%) */
+        .zone-right {
+            width: 25%;
+            background: rgba(125, 211, 252, 0.25);
+            border-left: 4px dashed #38bdf8;
+        }
+
+        .zone-badge {
+            padding: 10px 18px;
+            border-radius: 999px;
+            font-size: clamp(1.1rem, 2.2vw, 1.75rem);
+            font-weight: 700;
+            box-shadow: 0 6px 16px rgba(0, 0, 0, 0.18);
+            text-align: center;
+            border: 3px solid #ffffff;
+        }
+
+        .zone-left .zone-badge {
+            background: linear-gradient(135deg, #22c55e, #16a34a);
+            color: #ffffff;
+        }
+
+        .zone-right .zone-badge {
+            background: linear-gradient(135deg, #0ea5e9, #0284c7);
+            color: #ffffff;
+        }
+
+        /* ป้ายคำศัพท์ 2D เหนือฟองสบู่ 3D */
+        #bubble-label {
+            position: absolute;
+            display: none;
+            transform: translate(-50%, -100%);
+            background: #ffffff;
+            color: #0f172a;
+            font-size: clamp(1.4rem, 2.6vw, 2.1rem);
+            font-weight: 700;
+            padding: 8px 24px;
+            border-radius: 999px;
+            border: 4px solid #38bdf8;
+            box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+            white-space: nowrap;
+            pointer-events: none;
+            z-index: 5;
+        }
+
+        /* แถบด้านบน (Top HUD) */
+        #top-hud {
+            position: absolute;
+            top: 12px;
+            left: 16px;
+            right: 16px;
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+            z-index: 10;
+            pointer-events: none;
+        }
+
+        .hud-item {
+            background: rgba(255, 255, 255, 0.94);
+            color: #1e293b;
+            padding: 8px 18px;
+            border-radius: 999px;
+            font-size: clamp(0.95rem, 1.6vw, 1.25rem);
+            font-weight: 700;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+            border: 3px solid #e2e8f0;
+        }
+
+        .hud-item.score {
+            border-color: #facc15;
+            color: #854d0e;
+            background: #fef9c3;
+        }
+
+        .hud-item.ready {
+            border-color: #4ade80;
+            color: #166534;
+            background: #dcfce7;
+        }
+
+        .hud-item.waiting {
+            border-color: #fb923c;
+            color: #9a3412;
+            background: #ffedd5;
+        }
+
+        /* ช่องข้อความแจ้งเตือนหลักใต้แถบเวลา */
+        #feedback-banner {
+            position: absolute;
+            top: 72px;
+            left: 50%;
+            transform: translateX(-50%);
+            padding: 10px 26px;
+            border-radius: 999px;
+            font-size: clamp(1.05rem, 1.9vw, 1.4rem);
+            font-weight: 700;
+            box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+            z-index: 10;
+            display: none;
+            text-align: center;
+            white-space: nowrap;
+            max-width: 90vw;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        #feedback-banner.success {
+            background: #dcfce7;
+            color: #15803d;
+            border: 3px solid #22c55e;
+        }
+
+        #feedback-banner.error {
+            background: #fee2e2;
+            color: #b91c1c;
+            border: 3px solid #ef4444;
+        }
+
+        /* ตัวเลข Popup คะแนน (+10 / -5) */
+        .score-popup {
+            position: absolute;
+            font-size: 2.6rem;
+            font-weight: 700;
+            pointer-events: none;
+            z-index: 15;
+            transform: translate(-50%, -50%);
+            text-shadow: 0 3px 0 #ffffff, 0 -3px 0 #ffffff, 3px 0 0 #ffffff, -3px 0 0 #ffffff, 0 6px 12px rgba(0,0,0,0.3);
+            animation: floatFadeUp 1s ease-out forwards;
+        }
+
+        .score-popup.plus { color: #16a34a; }
+        .score-popup.minus { color: #dc2626; }
+
+        @keyframes floatFadeUp {
+            0% { opacity: 1; transform: translate(-50%, -50%) scale(0.7); }
+            30% { opacity: 1; transform: translate(-50%, -85%) scale(1.2); }
+            100% { opacity: 0; transform: translate(-50%, -145%) scale(1); }
+        }
+
+        /* ปุ่มควบคุมขนาดเล็กมุมล่างขวา */
+        #bottom-controls {
+            position: absolute;
+            bottom: 16px;
+            right: 16px;
+            display: flex;
+            gap: 10px;
+            z-index: 12;
+        }
+
+        .ctrl-btn {
+            padding: 10px 16px;
+            border-radius: 999px;
+            border: none;
+            font-size: 0.95rem;
+            font-weight: 700;
+            color: #ffffff;
+            cursor: pointer;
+            box-shadow: 0 4px 0 rgba(0, 0, 0, 0.25);
+            transition: transform 0.1s ease, box-shadow 0.1s ease, background-color 0.2s;
+        }
+
+        .ctrl-btn:active {
+            transform: translateY(3px);
+            box-shadow: 0 1px 0 rgba(0, 0, 0, 0.25);
+        }
+
+        .ctrl-btn.on { background-color: #22c55e; }
+        .ctrl-btn.off { background-color: #475569; }
+        .ctrl-btn.restart { background-color: #f59e0b; }
+
+        /* หน้าจอเริ่มเกม (Start Screen) และหน้าจอสรุปผล (End Screen) */
+        .modal-overlay {
+            position: absolute;
+            inset: 0;
+            background: rgba(15, 23, 42, 0.78);
+            backdrop-filter: blur(6px);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+            z-index: 30;
+        }
+
+        .modal-card {
+            background: linear-gradient(180deg, #ffffff 0%, #f0f9ff 100%);
+            border-radius: 32px;
+            padding: 28px 32px;
+            max-width: 560px;
+            width: 100%;
+            text-align: center;
+            box-shadow: 0 20px 45px rgba(0, 0, 0, 0.35);
+            border: 6px solid #38bdf8;
+        }
+
+        .game-title {
+            font-size: clamp(1.7rem, 3.5vw, 2.35rem);
+            font-weight: 700;
+            color: #0369a1;
+            margin-bottom: 10px;
+            line-height: 1.25;
+        }
+
+        .game-subtitle {
+            display: inline-block;
+            background: #fef08a;
+            color: #854d0e;
+            padding: 4px 16px;
+            border-radius: 999px;
+            font-weight: 700;
+            font-size: 0.95rem;
+            margin-bottom: 16px;
+        }
+
+        .rules-box {
+            background: #ffffff;
+            border-radius: 20px;
+            padding: 16px;
+            margin-bottom: 18px;
+            border: 3px dashed #bae6fd;
+            font-size: 1.08rem;
+            color: #334155;
+            line-height: 1.6;
+        }
+
+        .rules-highlight {
+            display: flex;
+            justify-content: center;
+            gap: 12px;
+            margin-top: 10px;
+            flex-wrap: wrap;
+        }
+
+        .pill-left {
+            background: #dcfce7;
+            color: #166534;
+            padding: 6px 14px;
+            border-radius: 999px;
+            font-weight: 700;
+        }
+
+        .pill-right {
+            background: #e0f2fe;
+            color: #075985;
+            padding: 6px 14px;
+            border-radius: 999px;
+            font-weight: 700;
+        }
+
+        /* รายการตรวจสอบระบบ 2 รายการ */
+        .system-checks {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            margin-bottom: 20px;
+            text-align: left;
+        }
+
+        .check-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: #f8fafc;
+            padding: 12px 18px;
+            border-radius: 16px;
+            border: 2px solid #e2e8f0;
+            font-size: 1.05rem;
+            font-weight: 600;
+            color: #1e293b;
+        }
+
+        .spinner {
+            display: inline-block;
+            width: 22px;
+            height: 22px;
+            border: 3px solid #cbd5e1;
+            border-top-color: #0ea5e9;
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        .primary-btn {
+            background: linear-gradient(135deg, #22c55e, #16a34a);
+            color: #ffffff;
+            border: none;
+            padding: 14px 36px;
+            font-size: 1.35rem;
+            font-weight: 700;
+            border-radius: 999px;
+            cursor: pointer;
+            box-shadow: 0 6px 0 #15803d;
+            transition: transform 0.1s ease, box-shadow 0.1s ease;
+        }
+
+        .primary-btn:active {
+            transform: translateY(4px);
+            box-shadow: 0 2px 0 #15803d;
+        }
+
+        .retry-btn {
+            background: linear-gradient(135deg, #f97316, #ea580c);
+            box-shadow: 0 6px 0 #c2410c;
+            margin-top: 10px;
+        }
+
+        #camera-error-box {
+            display: none;
+            background: #fee2e2;
+            color: #991b1b;
+            padding: 12px;
+            border-radius: 14px;
+            margin-bottom: 14px;
+            font-size: 0.98rem;
+            border: 2px solid #fca5a5;
+        }
+
+        /* หน้าสรุปผลคะแนน */
+        .medal-icon {
+            font-size: 4.5rem;
+            margin: 8px 0;
+            animation: bounceMedal 1.2s infinite alternate ease-in-out;
+        }
+
+        @keyframes bounceMedal {
+            from { transform: translateY(0) scale(1); }
+            to { transform: translateY(-10px) scale(1.08); }
+        }
+
+        .final-score-text {
+            font-size: 2rem;
+            font-weight: 700;
+            color: #0f172a;
+            margin: 8px 0;
+        }
+
+        .encouragement-text {
+            font-size: 1.15rem;
+            color: #475569;
+            margin-bottom: 20px;
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <!-- กล้องเว็บแคม -->
+    <video id="webcam-video" playsinline muted></video>
+    <!-- เส้นโครงกระดูกมือ -->
+    <canvas id="skeleton-canvas"></canvas>
+    <!-- แบ่งพื้นที่ 3 โซน -->
+    <div id="zones-overlay">
+        <div class="zone zone-left">
+            <div class="zone-badge">🌱 สิ่งมีชีวิต</div>
+        </div>
+        <div class="zone zone-center"></div>
+        <div class="zone zone-right">
+            <div class="zone-badge">🧸 สิ่งไม่มีชีวิต</div>
+        </div>
+    </div>
+    <!-- กราฟิก 3D -->
+    <canvas id="three-canvas"></canvas>
+    <!-- ป้ายคำศัพท์ 2D เหนือฟองสบู่ -->
+    <div id="bubble-label">สุนัข</div>
+
+    <!-- แถบ HUD ด้านบน -->
+    <div id="top-hud">
+        <div class="hud-item score" id="hud-score">⭐ 0 คะแนน</div>
+        <div class="hud-item" id="hud-question">ข้อที่ 1 / 10</div>
+        <div class="hud-item" id="hud-timer">⏱️ 00:00</div>
+        <div class="hud-item waiting" id="hud-hand">✋ มือ: กรุณายกมือขึ้นหน้ากล้อง</div>
+    </div>
+
+    <!-- แถบแจ้งเตือนผลลัพธ์ -->
+    <div id="feedback-banner"></div>
+
+    <!-- ปุ่มควบคุมมุมล่างขวา -->
+    <div id="bottom-controls">
+        <button class="ctrl-btn on" id="btn-sound">🔊 เสียง: เปิด</button>
+        <button class="ctrl-btn off" id="btn-skeleton">🦴 โครงกระดูกมือ: ปิด</button>
+        <button class="ctrl-btn restart" id="btn-restart">🔄 เริ่มเกมใหม่</button>
+    </div>
+
+    <!-- หน้าจอเริ่มเกม (Start Screen) -->
+    <div class="modal-overlay" id="start-screen">
+        <div class="modal-card">
+            <div class="game-subtitle">วิทยาศาสตร์และเทคโนโลยี ป.1</div>
+            <h1 class="game-title">AR นักสำรวจน้อย:<br>แยกสิ่งมีชีวิต</h1>
+            <div class="rules-box">
+                ยกมือขึ้นหน้ากล้อง แล้วใช้มือ <b>จับและลากฟองสบู่</b><br>
+                ไปวางในประตูมิติให้ถูกต้องนะจ๊ะ!
+                <div class="rules-highlight">
+                    <span class="pill-left">⬅️ ซ้าย: 🌱 สิ่งมีชีวิต</span>
+                    <span class="pill-right">➡️ ขวา: 🧸 สิ่งไม่มีชีวิต</span>
+                </div>
+            </div>
+
+            <div class="system-checks">
+                <div class="check-row">
+                    <span>📷 เปิดกล้องเว็บแคม</span>
+                    <span id="status-camera"><span class="spinner"></span></span>
+                </div>
+                <div class="check-row">
+                    <span>🤖 โหลดระบบ AI ตรวจจับมือ</span>
+                    <span id="status-ai"><span class="spinner"></span></span>
+                </div>
+            </div>
+
+            <div id="camera-error-box">
+                ไม่สามารถเปิดกล้องเว็บแคมได้ กรุณาอนุญาตการใช้กล้องบนเบราว์เซอร์ แล้วกดลองใหม่อีกครั้งนะจ๊ะ
+            </div>
+
+            <button class="primary-btn" id="btn-start-game" style="display: none;">🚀 เริ่มเล่นเกม!</button>
+            <button class="primary-btn retry-btn" id="btn-retry-camera" style="display: none;">🔄 ลองใหม่อีกครั้ง</button>
+        </div>
+    </div>
+
+    <!-- หน้าจอสรุปผลคะแนน (End Screen) -->
+    <div class="modal-overlay" id="end-screen" style="display: none;">
+        <div class="modal-card">
+            <div class="game-subtitle">ภารกิจสำเร็จ!</div>
+            <h2 class="game-title">สรุปผลการสำรวจ</h2>
+            <div class="medal-icon" id="end-medal">🏆</div>
+            <div id="end-stars" style="font-size: 2rem;">⭐⭐⭐</div>
+            <div class="final-score-text" id="end-score">ได้คะแนน 100 / 100</div>
+            <div class="encouragement-text" id="end-message">ยอดเยี่ยมมากเลยนักสำรวจน้อย!</div>
+            <button class="primary-btn" id="btn-play-again">🎮 เล่นอีกครั้ง</button>
+        </div>
+    </div>
+</div>
+
+<script>
+/* ==========================================================================
+   1. CONFIG (การตั้งค่าระบบและพารามิเตอร์ของเกม)
+   ========================================================================== */
+const CONFIG = {
+    TOTAL_QUESTIONS: 10,          // จำนวนข้อต่อ 1 รอบการเล่น
+    POINTS_CORRECT: 10,           // คะแนนเมื่อตอบถูก
+    POINTS_WRONG: 5,              // คะแนนที่หักเมื่อตอบผิดหรือหมดเวลา
+    BUBBLE_RISE_SPEED: 1.25,      // ความเร็วการลอยขึ้นของฟองสบู่ (ช้าลงและนุ่มนวลเพื่อให้เด็กอ่านและจับทัน)
+    BUBBLE_SWAY_SPEED: 1.5,       // ความถี่การส่ายซ้ายขวาเบาๆ
+    BUBBLE_RADIUS: 0.95,          // รัศมีของฟองสบู่ 3D
+    HAND_RADIUS: 0.65,            // รัศมีระยะจับของมือ
+    HAND_LERP_FACTOR: 0.32,       // ค่าความนุ่มนวลในการติดตามมือ (0-1)
+    LEFT_ZONE_BOUNDARY: -0.5,     // ขอบเขตโซนซ้าย (25% ซ้าย)
+    RIGHT_ZONE_BOUNDARY: 0.5      // ขอบเขตโซนขวา (25% ขวา)
+};
+
+/* ==========================================================================
+   2. VOCABULARY (คลังคำศัพท์ ป.1 จำนวน 40 คำ: สิ่งมีชีวิต 20 / สิ่งไม่มีชีวิต 20)
+   ========================================================================== */
+const VOCABULARY_BANK = [
+    // --- กลุ่มที่ 1: สิ่งมีชีวิต (โซนซ้าย) ---
+    { word: 'สุนัข', type: 'living', model: 'dog', reason: 'เป็นสิ่งมีชีวิต กินอาหารและวิ่งเล่นได้' },
+    { word: 'แมว', type: 'living', model: 'cat', reason: 'เป็นสิ่งมีชีวิต กินปลาและเติบโตได้' },
+    { word: 'ต้นไม้', type: 'living', model: 'tree', reason: 'เป็นสิ่งมีชีวิต ดูดน้ำและเจริญเติบโตได้' },
+    { word: 'ดอกไม้', type: 'living', model: 'flower', reason: 'เป็นสิ่งมีชีวิต ต้องการน้ำและแสงแดด' },
+    { word: 'ปลา', type: 'living', model: 'fish', reason: 'เป็นสิ่งมีชีวิต ว่ายน้ำและกินอาหารได้' },
+    { word: 'นก', type: 'living', model: 'bird', reason: 'เป็นสิ่งมีชีวิต บินได้และกินอาหาร' },
+    { word: 'ผีเสื้อ', type: 'living', model: 'butterfly', reason: 'เป็นสิ่งมีชีวิต บินตอมดอกไม้และเติบโตได้' },
+    { word: 'ช้าง', type: 'living', model: 'elephant', reason: 'เป็นสิ่งมีชีวิต กินพืชและเคลื่อนไหวได้' },
+    { word: 'เด็กน้อย', type: 'living', model: 'child', reason: 'เป็นสิ่งมีชีวิต กินข้าวและเติบโตขึ้นทุกวัน' },
+    { word: 'กบ', type: 'living', model: 'frog', reason: 'เป็นสิ่งมีชีวิต กระโดดได้และกินแมลง' },
+    { word: 'เต่า', type: 'living', model: 'turtle', reason: 'เป็นสิ่งมีชีวิต คลานได้และกินผักบุ้ง' },
+    { word: 'กระต่าย', type: 'living', model: 'rabbit', reason: 'เป็นสิ่งมีชีวิต กระโดดได้และกินแครอท' },
+    { word: 'เป็ด', type: 'living', model: 'duck', reason: 'เป็นสิ่งมีชีวิต ว่ายน้ำและออกไข่ได้' },
+    { word: 'ผึ้ง', type: 'living', model: 'bee', reason: 'เป็นสิ่งมีชีวิต บินหาน้ำหวานได้' },
+    { word: 'เห็ด', type: 'living', model: 'mushroom', reason: 'เป็นสิ่งมีชีวิต เจริญเติบโตขึ้นจากดินได้' },
+    { word: 'มด', type: 'living', model: 'ant', reason: 'เป็นสิ่งมีชีวิต เดินหาอาหารได้' },
+    { word: 'วัว', type: 'living', model: 'cow', reason: 'เป็นสิ่งมีชีวิต กินหญ้าและให้นมได้' },
+    { word: 'ลิง', type: 'living', model: 'monkey', reason: 'เป็นสิ่งมีชีวิต ปีนต้นไม้และกินกล้วยได้' },
+    { word: 'กระบองเพชร', type: 'living', model: 'cactus', reason: 'เป็นพืชสิ่งมีชีวิต เติบโตและมีดอกได้' },
+    { word: 'ปู', type: 'living', model: 'crab', reason: 'เป็นสิ่งมีชีวิต เดินไปมาและกินอาหารได้' },
+
+    // --- กลุ่มที่ 2: สิ่งไม่มีชีวิต (โซนขวา) ---
+    { word: 'ก้อนหิน', type: 'nonliving', model: 'rock', reason: 'เป็นสิ่งไม่มีชีวิต ไม่กินอาหาร ไม่เติบโต' },
+    { word: 'ดินสอ', type: 'nonliving', model: 'pencil', reason: 'เป็นสิ่งไม่มีชีวิต เคลื่อนไหวเองไม่ได้' },
+    { word: 'รถยนต์', type: 'nonliving', model: 'car', reason: 'เป็นสิ่งไม่มีชีวิต ไม่หายใจและไม่เติบโต' },
+    { word: 'ตุ๊กตา', type: 'nonliving', model: 'doll', reason: 'เป็นสิ่งไม่มีชีวิต กินข้าวไม่ได้' },
+    { word: 'ลูกบอล', type: 'nonliving', model: 'ball', reason: 'เป็นสิ่งไม่มีชีวิต กลิ้งเองไม่ได้ถ้าไม่เตะ' },
+    { word: 'เก้าอี้', type: 'nonliving', model: 'chair', reason: 'เป็นสิ่งไม่มีชีวิต ไม่กินอาหารและไม่โต' },
+    { word: 'แก้วน้ำ', type: 'nonliving', model: 'cup', reason: 'เป็นสิ่งไม่มีชีวิต ไม่หายใจและไม่เติบโต' },
+    { word: 'หนังสือ', type: 'nonliving', model: 'book', reason: 'เป็นสิ่งไม่มีชีวิต เคลื่อนไหวเองไม่ได้' },
+    { word: 'ก้อนเมฆ', type: 'nonliving', model: 'cloud', reason: 'เป็นสิ่งไม่มีชีวิต ไม่กินอาหารและไม่หายใจ' },
+    { word: 'รองเท้า', type: 'nonliving', model: 'shoe', reason: 'เป็นสิ่งไม่มีชีวิต เดินเองไม่ได้ถ้าคนไม่ใส่' },
+    { word: 'จักรยาน', type: 'nonliving', model: 'bicycle', reason: 'เป็นสิ่งไม่มีชีวิต ไม่กินอาหารและไม่เติบโต' },
+    { word: 'นาฬิกา', type: 'nonliving', model: 'clock', reason: 'เป็นสิ่งไม่มีชีวิต ไม่หายใจและไม่กินอาหาร' },
+    { word: 'ร่ม', type: 'nonliving', model: 'umbrella', reason: 'เป็นสิ่งไม่มีชีวิต เติบโตไม่ได้' },
+    { word: 'หมวก', type: 'nonliving', model: 'hat', reason: 'เป็นสิ่งไม่มีชีวิต ไม่กินอาหารและไม่ขยับเอง' },
+    { word: 'กรรไกร', type: 'nonliving', model: 'scissors', reason: 'เป็นสิ่งไม่มีชีวิต ตัดเองไม่ได้ถ้าไม่จับ' },
+    { word: 'บ้าน', type: 'nonliving', model: 'house', reason: 'เป็นสิ่งไม่มีชีวิต ไม่กินอาหารและไม่เติบโต' },
+    { word: 'ช้อน', type: 'nonliving', model: 'spoon', reason: 'เป็นสิ่งไม่มีชีวิต ตักอาหารเองไม่ได้' },
+    { word: 'ดวงอาทิตย์', type: 'nonliving', model: 'sun', reason: 'เป็นสิ่งไม่มีชีวิต ไม่กินอาหารและไม่หายใจ' },
+    { word: 'กระเป๋า', type: 'nonliving', model: 'bag', reason: 'เป็นสิ่งไม่มีชีวิต ไม่เติบโตและเดินเองไม่ได้' },
+    { word: 'โทรศัพท์', type: 'nonliving', model: 'phone', reason: 'เป็นสิ่งไม่มีชีวิต ไม่กินข้าวและไม่หายใจ' }
+];
+
+/* ==========================================================================
+   3. DOM ELEMENTS (อ้างอิงอิลิเมนต์หน้าเว็บ)
+   ========================================================================== */
+const DOM = {
+    video: document.getElementById('webcam-video'),
+    skeletonCanvas: document.getElementById('skeleton-canvas'),
+    skeletonCtx: document.getElementById('skeleton-canvas').getContext('2d'),
+    threeCanvas: document.getElementById('three-canvas'),
+    bubbleLabel: document.getElementById('bubble-label'),
+    hudScore: document.getElementById('hud-score'),
+    hudQuestion: document.getElementById('hud-question'),
+    hudTimer: document.getElementById('hud-timer'),
+    handStatus: document.getElementById('hud-hand'),
+    feedbackBanner: document.getElementById('feedback-banner'),
+    btnSound: document.getElementById('btn-sound'),
+    btnSkeleton: document.getElementById('btn-skeleton'),
+    btnRestart: document.getElementById('btn-restart'),
+    startScreen: document.getElementById('start-screen'),
+    endScreen: document.getElementById('end-screen'),
+    statusCamera: document.getElementById('status-camera'),
+    statusAi: document.getElementById('status-ai'),
+    cameraErrorBox: document.getElementById('camera-error-box'),
+    btnStartGame: document.getElementById('btn-start-game'),
+    btnRetryCamera: document.getElementById('btn-retry-camera'),
+    btnPlayAgain: document.getElementById('btn-play-again'),
+    endMedal: document.getElementById('end-medal'),
+    endStars: document.getElementById('end-stars'),
+    endScore: document.getElementById('end-score'),
+    endMessage: document.getElementById('end-message')
+};
+
+/* ==========================================================================
+   4. GAME STATE (สถานะของเกมทั้งหมด)
+   ========================================================================== */
+const STATE = {
+    isCameraReady: false,
+    isAiReady: false,
+    isPlaying: false,
+    soundEnabled: true,
+    showSkeleton: false,
+
+    score: 0,
+    questionIndex: 0,
+    questionDeck: [],
+    unusedVocabulary: [...VOCABULARY_BANK], // คลังคำที่ยังไม่ถูกใช้ เพื่อให้แต่ละรอบไม่ซ้ำกัน
+    elapsedSeconds: 0,
+    timerInterval: null,
+    bannerTimeout: null,
+
+    // สถานะการตรวจจับมือ
+    handDetected: false,
+    lastHandSeenTime: 0,
+    handTargetPos: new THREE.Vector3(0, 0, 0),
+    handCurrentPos: new THREE.Vector3(0, 0, 0),
+
+    // สถานะฟองสบู่ปัจจุบัน
+    bubbleActive: false,
+    bubbleLocked: false,     // ล็อกไม่ให้ตรวจซ้ำขณะกำลังแตกหรือเด้ง
+    isGrabbingBubble: false, // สถานะว่ากำลังใช้มือจับฟองสบู่อยู่หรือไม่
+    bubblePos: new THREE.Vector3(0, -5, 0),
+    bubbleVel: new THREE.Vector3(0, 0, 0),
+    bubbleSwayOffset: 0,
+    currentItem: null,
+    lastTouchSoundTime: 0,
+    lastFrameTime: 0
+};
+
+/* ==========================================================================
+   5. AUDIO ENGINE (ระบบสังเคราะห์เสียงด้วย Web Audio API ทั้งหมด)
+   ========================================================================== */
+const AudioEngine = {
+    ctx: null,
+
+    init() {
+        if (!this.ctx) {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            this.ctx = new AudioCtx();
+        }
+        if (this.ctx.state === 'suspended') {
+            this.ctx.resume();
+        }
+    },
+
+    playTone(freq, type, duration, startTimeOffset = 0, vol = 0.2, slideToFreq = null) {
+        if (!STATE.soundEnabled) return;
+        this.init();
+        const now = this.ctx.currentTime + startTimeOffset;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, now);
+        if (slideToFreq) {
+            osc.frequency.exponentialRampToValueAtTime(slideToFreq, now + duration);
+        }
+
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(vol, now + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+
+        osc.start(now);
+        osc.stop(now + duration + 0.02);
+    },
+
+    // 1. เสียงกดปุ่ม UI (เสียงป๊อปใสๆ)
+    playUiPop() {
+        this.playTone(520, 'sine', 0.12, 0, 0.22, 780);
+    },
+
+    // 2. เสียงเปิด/ปิด Toggle
+    playToggle(isOn) {
+        this.playTone(isOn ? 660 : 420, 'triangle', 0.1, 0, 0.2);
+    },
+
+    // 3. เสียงเมื่อกล้องและ AI พร้อมใช้งาน (เมโลดี้ 3 โน้ต)
+    playSystemReady() {
+        this.playTone(523.25, 'sine', 0.15, 0.0, 0.18); // C5
+        this.playTone(659.25, 'sine', 0.15, 0.12, 0.18); // E5
+        this.playTone(783.99, 'sine', 0.25, 0.24, 0.2); // G5
+    },
+
+    // 4. เสียงเริ่มเกม
+    playGameStart() {
+        this.playTone(440, 'triangle', 0.12, 0.0, 0.22);
+        this.playTone(554.37, 'triangle', 0.12, 0.1, 0.22);
+        this.playTone(659.25, 'triangle', 0.12, 0.2, 0.22);
+        this.playTone(880, 'triangle', 0.3, 0.3, 0.25);
+    },
+
+    // 5. เสียงฟองสบู่ลอยขึ้นมาใหม่ (บุ๋งๆ)
+    playBubbleSpawn() {
+        this.playTone(280, 'sine', 0.18, 0, 0.18, 560);
+    },
+
+    // 6. เสียงเมื่อมือสัมผัสฟองสบู่
+    playBubbleTouch() {
+        this.playTone(620, 'sine', 0.09, 0, 0.15, 740);
+    },
+
+    // 7. เสียงตอบถูก (Arpeggio ขาขึ้นสดใส)
+    playCorrect() {
+        const notes = [523.25, 659.25, 783.99, 1046.50]; // C5 E5 G5 C6
+        notes.forEach((n, idx) => {
+            this.playTone(n, 'sine', 0.18, idx * 0.07, 0.22);
+        });
+    },
+
+    // 8. เสียงตอบผิด (เสียงทุ้มต่ำสั้นๆ แบบการ์ตูน ไม่น่ากลัว)
+    playWrong() {
+        this.playTone(240, 'triangle', 0.18, 0.0, 0.22, 180);
+        this.playTone(190, 'triangle', 0.24, 0.15, 0.22, 140);
+    },
+
+    // 9. เสียงจบเกมและรับเหรียญรางวัล (Fanfare ชัยชนะสั้นๆ)
+    playFanfare() {
+        const seq = [
+            { f: 523.25, t: 0.0, d: 0.14 },
+            { f: 523.25, t: 0.15, d: 0.14 },
+            { f: 523.25, t: 0.30, d: 0.14 },
+            { f: 659.25, t: 0.45, d: 0.28 },
+            { f: 587.33, t: 0.75, d: 0.18 },
+            { f: 659.25, t: 0.95, d: 0.18 },
+            { f: 783.99, t: 1.15, d: 0.45 }
+        ];
+        seq.forEach(item => {
+            this.playTone(item.f, 'triangle', item.d, item.t, 0.25);
+        });
+    }
+};
+
+/* ==========================================================================
+   6. THREE.JS SCENE (กราฟิก 3D ฟองสบู่ โมเดลเรขาคณิตทั้ง 40 คำ และดาวกระจาย)
+   ========================================================================== */
+const ThreeScene = {
+    scene: null,
+    camera: null,
+    renderer: null,
+    bubbleGroup: null,
+    bubbleShell: null,
+    innerModelGroup: null,
+    particles: [],
+    particleGeo: null,
+    worldWidth: 10,
+    worldHeight: 7.5,
+
+    init() {
+        this.scene = new THREE.Scene();
+
+        // กล้อง Perspective 3D
+        this.camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+        this.camera.position.set(0, 0, 10);
+
+        // ปิด antialias และจำกัด pixelRatio เพื่อลดภาระ GPU บนอุปกรณ์สเปกต่ำ/มือถือ
+        this.renderer = new THREE.WebGLRenderer({
+            canvas: DOM.threeCanvas,
+            alpha: true,
+            antialias: false,
+            powerPreference: "high-performance"
+        });
+        this.renderer.setSize(window.innerWidth, window.innerHeight);
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+
+        this.updateWorldDimensions();
+
+        // แสงสว่างแบบประหยัดทรัพยากร
+        const hemiLight = new THREE.HemisphereLight(0xffffff, 0xbae6fd, 1.15);
+        this.scene.add(hemiLight);
+
+        const dirLight = new THREE.DirectionalLight(0xffffff, 0.75);
+        dirLight.position.set(4, 7, 6);
+        this.scene.add(dirLight);
+
+        // Geometry ร่วมสำหรับพาร์ติเคิลดาวเพื่อประหยัดหน่วยความจำ
+        this.particleGeo = new THREE.OctahedronGeometry(0.14, 0);
+
+        // สร้างกลุ่มฟองสบู่ 3D
+        this.createBubbleContainer();
+
+        window.addEventListener('resize', () => this.onResize());
+    },
+
+    updateWorldDimensions() {
+        const vFov = THREE.MathUtils.degToRad(this.camera.fov);
+        this.worldHeight = 2 * Math.tan(vFov / 2) * this.camera.position.z;
+        this.worldWidth = this.worldHeight * this.camera.aspect;
+    },
+
+    onResize() {
+        this.camera.aspect = window.innerWidth / window.innerHeight;
+        this.camera.updateProjectionMatrix();
+        this.renderer.setSize(window.innerWidth, window.innerHeight);
+        this.updateWorldDimensions();
+    },
+
+    // สร้างฟองสบู่ใส 3D
+    createBubbleContainer() {
+        this.bubbleGroup = new THREE.Group();
+
+        const sphereGeo = new THREE.SphereGeometry(CONFIG.BUBBLE_RADIUS, 20, 20);
+        const sphereMat = new THREE.MeshPhongMaterial({
+            color: 0xe0f2fe,
+            emissive: 0x38bdf8,
+            emissiveIntensity: 0.18,
+            shininess: 90,
+            specular: 0xffffff,
+            transparent: true,
+            opacity: 0.45
+        });
+        this.bubbleShell = new THREE.Mesh(sphereGeo, sphereMat);
+        this.bubbleGroup.add(this.bubbleShell);
+
+        // แสงสะท้อนเงาฟองสบู่ด้านใน (Highlight)
+        const shineGeo = new THREE.SphereGeometry(0.18, 10, 10);
+        const shineMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.75 });
+        const shine = new THREE.Mesh(shineGeo, shineMat);
+        shine.position.set(-0.42, 0.45, 0.65);
+        this.bubbleGroup.add(shine);
+
+        // กลุ่มสำหรับใส่โมเดล 3D ของคำศัพท์แต่ละข้อ
+        this.innerModelGroup = new THREE.Group();
+        this.bubbleGroup.add(this.innerModelGroup);
+
+        this.bubbleGroup.visible = false;
+        this.scene.add(this.bubbleGroup);
+    },
+
+    // สร้างโมเดลเรขาคณิต 3D แทนคำศัพท์ทั้ง 40 คำ
+    buildVocabularyModel(modelType) {
+        while (this.innerModelGroup.children.length > 0) {
+            const child = this.innerModelGroup.children[0];
+            child.traverse((obj) => {
+                if (obj.geometry) obj.geometry.dispose();
+                if (obj.material) obj.material.dispose();
+            });
+            this.innerModelGroup.remove(child);
+        }
+
+        const g = new THREE.Group();
+        const mat = (hex) => new THREE.MeshLambertMaterial({ color: hex });
+
+        switch (modelType) {
+            case 'dog': {
+                const head = new THREE.Mesh(new THREE.SphereGeometry(0.34, 16, 16), mat(0xd97706));
+                const earL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.34, 0.1), mat(0x92400e));
+                earL.position.set(-0.34, 0.05, 0); earL.rotation.z = 0.25;
+                const earR = earL.clone(); earR.position.x = 0.34; earR.rotation.z = -0.25;
+                const nose = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 10), mat(0x1e293b));
+                nose.position.set(0, -0.04, 0.33);
+                g.add(head, earL, earR, nose);
+                break;
+            }
+            case 'cat': {
+                const head = new THREE.Mesh(new THREE.SphereGeometry(0.34, 16, 16), mat(0xfb923c));
+                const earL = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.28, 4), mat(0xea580c));
+                earL.position.set(-0.22, 0.34, 0); earL.rotation.z = 0.25;
+                const earR = earL.clone(); earR.position.x = 0.22; earR.rotation.z = -0.25;
+                const nose = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 10), mat(0xf43f5e));
+                nose.position.set(0, -0.03, 0.33);
+                g.add(head, earL, earR, nose);
+                break;
+            }
+            case 'tree': {
+                const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 0.45, 10), mat(0x854d0e));
+                trunk.position.y = -0.25;
+                const leaves1 = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.5, 12), mat(0x22c55e));
+                leaves1.position.y = 0.1;
+                const leaves2 = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.42, 12), mat(0x4ade80));
+                leaves2.position.y = 0.35;
+                g.add(trunk, leaves1, leaves2);
+                break;
+            }
+            case 'flower': {
+                const center = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 12), mat(0xfacc15));
+                g.add(center);
+                for (let i = 0; i < 6; i++) {
+                    const a = (i / 6) * Math.PI * 2;
+                    const petal = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 10), mat(0xf472b6));
+                    petal.position.set(Math.cos(a) * 0.26, Math.sin(a) * 0.26, 0);
+                    g.add(petal);
+                }
+                break;
+            }
+            case 'fish': {
+                const body = new THREE.Mesh(new THREE.SphereGeometry(0.32, 14, 14), mat(0x38bdf8));
+                body.scale.set(1.3, 0.85, 0.7);
+                const tail = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.3, 4), mat(0xfacc15));
+                tail.position.x = -0.45; tail.rotation.z = -Math.PI / 2;
+                g.add(body, tail);
+                break;
+            }
+            case 'bird': {
+                const body = new THREE.Mesh(new THREE.SphereGeometry(0.3, 14, 14), mat(0xfef08a));
+                const beak = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.22, 8), mat(0xf97316));
+                beak.position.set(0.34, 0.04, 0); beak.rotation.z = -Math.PI / 2;
+                const wing = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.12, 0.36), mat(0xfacc15));
+                g.add(body, beak, wing);
+                break;
+            }
+            case 'butterfly': {
+                const body = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.5, 8), mat(0x334155));
+                const w1 = new THREE.Mesh(new THREE.CircleGeometry(0.26, 12), mat(0xc084fc));
+                w1.position.set(-0.24, 0.1, 0);
+                const w2 = w1.clone(); w2.position.x = 0.24;
+                const w3 = new THREE.Mesh(new THREE.CircleGeometry(0.18, 12), mat(0xf472b6));
+                w3.position.set(-0.2, -0.16, 0);
+                const w4 = w3.clone(); w4.position.x = 0.2;
+                g.add(body, w1, w2, w3, w4);
+                break;
+            }
+            case 'elephant': {
+                const head = new THREE.Mesh(new THREE.SphereGeometry(0.34, 14, 14), mat(0x94a3b8));
+                const earL = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.06, 12), mat(0x64748b));
+                earL.rotation.x = Math.PI / 2; earL.position.set(-0.36, 0.05, -0.05);
+                const earR = earL.clone(); earR.position.x = 0.36;
+                const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.06, 0.42, 10), mat(0x94a3b8));
+                trunk.position.set(0, -0.15, 0.34); trunk.rotation.x = 0.45;
+                g.add(head, earL, earR, trunk);
+                break;
+            }
+            case 'child': {
+                const head = new THREE.Mesh(new THREE.SphereGeometry(0.26, 14, 14), mat(0xfed7aa));
+                head.position.y = 0.22;
+                const shirt = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.26, 0.38, 12), mat(0x3b82f6));
+                shirt.position.y = -0.18;
+                g.add(head, shirt);
+                break;
+            }
+            case 'frog': {
+                const head = new THREE.Mesh(new THREE.SphereGeometry(0.34, 14, 14), mat(0x4ade80));
+                head.scale.set(1.15, 0.85, 1);
+                const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 10), mat(0xffffff));
+                eyeL.position.set(-0.18, 0.28, 0.14);
+                const eyeR = eyeL.clone(); eyeR.position.x = 0.18;
+                const pupilL = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 8), mat(0x0f172a));
+                pupilL.position.set(-0.18, 0.3, 0.23);
+                const pupilR = pupilL.clone(); pupilR.position.x = 0.18;
+                g.add(head, eyeL, eyeR, pupilL, pupilR);
+                break;
+            }
+            case 'turtle': {
+                const shell = new THREE.Mesh(new THREE.SphereGeometry(0.36, 14, 12, 0, Math.PI * 2, 0, Math.PI / 2), mat(0x15803d));
+                shell.position.y = -0.05;
+                const head = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 10), mat(0x86efac));
+                head.position.set(0.42, 0.02, 0);
+                g.add(shell, head);
+                break;
+            }
+            case 'rabbit': {
+                const head = new THREE.Mesh(new THREE.SphereGeometry(0.3, 14, 14), mat(0xf8fafc));
+                head.position.y = -0.1;
+                const earL = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.42, 10), mat(0xf8fafc));
+                earL.position.set(-0.12, 0.28, 0);
+                const earR = earL.clone(); earR.position.x = 0.12;
+                const nose = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 8), mat(0xf472b6));
+                nose.position.set(0, -0.1, 0.29);
+                g.add(head, earL, earR, nose);
+                break;
+            }
+            case 'duck': {
+                const body = new THREE.Mesh(new THREE.SphereGeometry(0.3, 14, 14), mat(0xfacc15));
+                body.position.y = -0.12;
+                const head = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 12), mat(0xfef08a));
+                head.position.set(0.14, 0.22, 0);
+                const beak = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.2, 8), mat(0xf97316));
+                beak.position.set(0.36, 0.2, 0); beak.rotation.z = -Math.PI / 2;
+                g.add(body, head, beak);
+                break;
+            }
+            case 'bee': {
+                const body = new THREE.Mesh(new THREE.SphereGeometry(0.3, 14, 14), mat(0xfacc15));
+                body.scale.set(1.25, 0.9, 0.9);
+                const stripe = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.14, 12), mat(0x1e293b));
+                stripe.rotation.z = Math.PI / 2;
+                const wing = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 10), mat(0xe0f2fe));
+                wing.position.set(0, 0.3, 0);
+                g.add(body, stripe, wing);
+                break;
+            }
+            case 'mushroom': {
+                const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.15, 0.35, 10), mat(0xfef3c7));
+                stem.position.y = -0.2;
+                const cap = new THREE.Mesh(new THREE.SphereGeometry(0.38, 14, 12, 0, Math.PI * 2, 0, Math.PI / 2), mat(0xef4444));
+                cap.position.y = -0.04;
+                g.add(stem, cap);
+                break;
+            }
+            case 'ant': {
+                const s1 = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 10), mat(0x991b1b));
+                s1.position.x = -0.24;
+                const s2 = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 10), mat(0xb91c1c));
+                const s3 = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 10), mat(0x7f1d1d));
+                s3.position.x = 0.26;
+                g.add(s1, s2, s3);
+                break;
+            }
+            case 'cow': {
+                const head = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.44, 0.42), mat(0xf8fafc));
+                const spot = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 10), mat(0x1e293b));
+                spot.position.set(-0.14, 0.1, 0.18);
+                const snout = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.18, 0.12), mat(0xfbcfe8));
+                snout.position.set(0, -0.12, 0.24);
+                g.add(head, spot, snout);
+                break;
+            }
+            case 'monkey': {
+                const head = new THREE.Mesh(new THREE.SphereGeometry(0.32, 14, 14), mat(0x78350f));
+                const earL = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 10), mat(0xfde68a));
+                earL.position.set(-0.34, 0.04, 0);
+                const earR = earL.clone(); earR.position.x = 0.34;
+                const face = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 12), mat(0xfde68a));
+                face.position.set(0, -0.04, 0.16);
+                g.add(head, earL, earR, face);
+                break;
+            }
+            case 'cactus': {
+                const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.65, 12), mat(0x16a34a));
+                const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.32, 10), mat(0x22c55e));
+                arm.position.set(0.22, 0.06, 0); arm.rotation.z = -0.6;
+                g.add(trunk, arm);
+                break;
+            }
+            case 'crab': {
+                const body = new THREE.Mesh(new THREE.SphereGeometry(0.32, 14, 12), mat(0xef4444));
+                body.scale.set(1.25, 0.65, 0.9);
+                const clawL = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 10), mat(0xf97316));
+                clawL.position.set(-0.38, 0.24, 0.1);
+                const clawR = clawL.clone(); clawR.position.x = 0.38;
+                g.add(body, clawL, clawR);
+                break;
+            }
+            case 'rock': {
+                const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.42, 0), mat(0x64748b));
+                g.add(rock);
+                break;
+            }
+            case 'pencil': {
+                const body = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.65, 8), mat(0xfacc15));
+                const tip = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.22, 8), mat(0xfed7aa));
+                tip.position.y = 0.43;
+                const eraser = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.14, 8), mat(0xf43f5e));
+                eraser.position.y = -0.39;
+                g.add(body, tip, eraser);
+                g.rotation.z = -0.5;
+                break;
+            }
+            case 'car': {
+                const base = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.24, 0.4), mat(0xef4444));
+                base.position.y = -0.06;
+                const cabin = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.2, 0.36), mat(0xbae6fd));
+                cabin.position.set(-0.04, 0.15, 0);
+                const w1 = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.44, 10), mat(0x1e293b));
+                w1.rotation.x = Math.PI / 2; w1.position.set(-0.22, -0.18, 0);
+                const w2 = w1.clone(); w2.position.x = 0.22;
+                g.add(base, cabin, w1, w2);
+                break;
+            }
+            case 'doll': {
+                const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 12), mat(0xfde68a));
+                head.position.y = 0.25;
+                const dress = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.5, 12), mat(0xec4899));
+                dress.position.y = -0.14;
+                g.add(head, dress);
+                break;
+            }
+            case 'ball': {
+                const ball = new THREE.Mesh(new THREE.SphereGeometry(0.4, 16, 16), mat(0xf97316));
+                const band = new THREE.Mesh(new THREE.TorusGeometry(0.4, 0.035, 8, 20), mat(0xffffff));
+                g.add(ball, band);
+                break;
+            }
+            case 'chair': {
+                const seat = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.08, 0.46), mat(0xb45309));
+                const back = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.44, 0.08), mat(0xd97706));
+                back.position.set(0, 0.24, -0.19);
+                const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.36, 8), mat(0x78350f));
+                leg.position.y = -0.2;
+                g.add(seat, back, leg);
+                g.rotation.y = 0.5;
+                break;
+            }
+            case 'cup': {
+                const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.2, 0.52, 14), mat(0x38bdf8));
+                const handle = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.04, 8, 12), mat(0x0284c7));
+                handle.position.set(0.26, 0, 0);
+                g.add(cup, handle);
+                break;
+            }
+            case 'book': {
+                const cover = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.62, 0.14), mat(0x6366f1));
+                const pages = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.56, 0.16), mat(0xf8fafc));
+                pages.position.x = 0.02;
+                g.add(cover, pages);
+                g.rotation.y = -0.4;
+                break;
+            }
+            case 'cloud': {
+                const c1 = new THREE.Mesh(new THREE.SphereGeometry(0.26, 12, 12), mat(0xffffff));
+                const c2 = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 12), mat(0xf1f5f9));
+                c2.position.set(-0.24, -0.05, 0);
+                const c3 = c2.clone(); c3.position.x = 0.24;
+                g.add(c1, c2, c3);
+                break;
+            }
+            case 'shoe': {
+                const sole = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.12, 0.28), mat(0xffffff));
+                sole.position.y = -0.15;
+                const upper = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.22, 0.26), mat(0xef4444));
+                upper.position.set(-0.02, 0.01, 0);
+                g.add(sole, upper);
+                break;
+            }
+            case 'bicycle': {
+                const w1 = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.04, 8, 16), mat(0x1e293b));
+                w1.position.set(-0.28, -0.14, 0);
+                const w2 = w1.clone(); w2.position.x = 0.28;
+                const frame = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.08, 0.08), mat(0x0ea5e9));
+                g.add(w1, w2, frame);
+                break;
+            }
+            case 'clock': {
+                const dial = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.1, 16), mat(0xfef08a));
+                dial.rotation.x = Math.PI / 2;
+                const hand = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.24, 0.14), mat(0xef4444));
+                hand.position.y = 0.08;
+                g.add(dial, hand);
+                break;
+            }
+            case 'umbrella': {
+                const dome = new THREE.Mesh(new THREE.SphereGeometry(0.42, 14, 12, 0, Math.PI * 2, 0, Math.PI / 2), mat(0x8b5cf6));
+                dome.position.y = 0.05;
+                const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.55, 8), mat(0x78350f));
+                stick.position.y = -0.18;
+                g.add(dome, stick);
+                break;
+            }
+            case 'hat': {
+                const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.05, 16), mat(0xf59e0b));
+                brim.position.y = -0.12;
+                const top = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.28, 14), mat(0xd97706));
+                top.position.y = 0.04;
+                g.add(brim, top);
+                break;
+            }
+            case 'scissors': {
+                const b1 = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.55, 0.04), mat(0x94a3b8));
+                b1.rotation.z = 0.3;
+                const b2 = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.55, 0.04), mat(0xcbd5e1));
+                b2.rotation.z = -0.3;
+                g.add(b1, b2);
+                break;
+            }
+            case 'house': {
+                const wall = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.38, 0.42), mat(0xfef3c7));
+                wall.position.y = -0.14;
+                const roof = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.32, 4), mat(0xdc2626));
+                roof.position.y = 0.21; roof.rotation.y = Math.PI / 4;
+                g.add(wall, roof);
+                break;
+            }
+            case 'spoon': {
+                const bowl = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 12), mat(0xcbd5e1));
+                bowl.scale.set(0.8, 1.2, 0.4); bowl.position.y = 0.24;
+                const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.04, 0.45, 8), mat(0x94a3b8));
+                handle.position.y = -0.12;
+                g.add(bowl, handle);
+                break;
+            }
+            case 'sun': {
+                const core = new THREE.Mesh(new THREE.SphereGeometry(0.36, 14, 14), mat(0xfacc15));
+                const ring = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.04, 8, 16), mat(0xf97316));
+                g.add(core, ring);
+                break;
+            }
+            case 'bag': {
+                const body = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.48, 0.24), mat(0xec4899));
+                body.position.y = -0.06;
+                const strap = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.04, 8, 12, Math.PI), mat(0xbe185d));
+                strap.position.y = 0.18;
+                g.add(body, strap);
+                break;
+            }
+            case 'phone': {
+                const caseBox = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.6, 0.08), mat(0x1e293b));
+                const screen = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.5, 0.09), mat(0x38bdf8));
+                g.add(caseBox, screen);
+                break;
+            }
+            default: {
+                g.add(new THREE.Mesh(new THREE.SphereGeometry(0.35, 14, 14), mat(0x38bdf8)));
+            }
+        }
+
+        this.innerModelGroup.add(g);
+    },
+
+    // สร้างเอฟเฟกต์ดาวกระจายเมื่อตอบถูก
+    spawnStarParticles(originPos) {
+        const colors = [0xfacc15, 0x4ade80, 0x38bdf8, 0xf472b6, 0xfb923c];
+        for (let i = 0; i < 14; i++) {
+            const mat = new THREE.MeshBasicMaterial({
+                color: colors[i % colors.length],
+                transparent: true,
+                opacity: 1
+            });
+            const mesh = new THREE.Mesh(this.particleGeo, mat);
+            mesh.position.copy(originPos);
+
+            const angle = Math.random() * Math.PI * 2;
+            const speed = 3.5 + Math.random() * 6.5;
+            const vz = (Math.random() - 0.5) * 4.0;
+
+            this.scene.add(mesh);
+            this.particles.push({
+                mesh,
+                vx: Math.cos(angle) * speed,
+                vy: Math.sin(angle) * speed + 2.0,
+                vz,
+                life: 1.0
+            });
+        }
+    },
+
+    updateParticles(dt) {
+        for (let i = this.particles.length - 1; i >= 0; i--) {
+            const p = this.particles[i];
+            p.mesh.position.x += p.vx * dt;
+            p.mesh.position.y += p.vy * dt;
+            p.mesh.position.z += p.vz * dt;
+            p.vy -= 12.0 * dt;
+            p.mesh.rotation.x += 5.0 * dt;
+            p.mesh.rotation.y += 6.0 * dt;
+            p.life -= 1.4 * dt;
+            p.mesh.material.opacity = Math.max(0, p.life);
+            p.mesh.scale.setScalar(Math.max(0.01, p.life));
+
+            if (p.life <= 0) {
+                this.scene.remove(p.mesh);
+                p.mesh.material.dispose();
+                this.particles.splice(i, 1);
+            }
+        }
+    },
+
+    // แปลงพิกัด 3D World เป็นพิกัด 2D หน้าจอ
+    worldToScreen(vec3) {
+        const projected = vec3.clone().project(this.camera);
+        return {
+            x: (projected.x * 0.5 + 0.5) * window.innerWidth,
+            y: (-projected.y * 0.5 + 0.5) * window.innerHeight
+        };
+    }
+};
+
+/* ==========================================================================
+   7. HAND TRACKING (MediaPipe Hands & Camera Utils)
+   ========================================================================== */
+const HandTracker = {
+    hands: null,
+    camera: null,
+    isProcessingFrame: false,
+    lastProcessTime: 0,
+
+    async init() {
+        DOM.cameraErrorBox.style.display = 'none';
+        DOM.btnRetryCamera.style.display = 'none';
+        DOM.statusCamera.innerHTML = '<span class="spinner"></span>';
+        DOM.statusAi.innerHTML = '<span class="spinner"></span>';
+
+        try {
+            // 1. ตั้งค่า MediaPipe Hands (ใช้ modelComplexity: 0 เพื่อความเร็วสูงบนอุปกรณ์สเปกต่ำ)
+            this.hands = new Hands({
+                locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+            });
+
+            this.hands.setOptions({
+                maxNumHands: 1,
+                modelComplexity: 0,
+                minDetectionConfidence: 0.55,
+                minTrackingConfidence: 0.5
+            });
+
+            this.hands.onResults((results) => {
+                this.isProcessingFrame = false;
+                this.onResults(results);
+            });
+
+            // 2. ขอสิทธิ์เปิดกล้องเว็บแคม
+            const stream = await navigator.mediaDevices.getUserMedia({
+                video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
+                audio: false
+            });
+            DOM.video.srcObject = stream;
+
+            await new Promise((resolve) => {
+                DOM.video.onloadedmetadata = () => {
+                    DOM.video.play();
+                    resolve();
+                };
+            });
+
+            STATE.isCameraReady = true;
+            DOM.statusCamera.textContent = '✅';
+
+            // 3. เริ่มลูปส่งภาพเข้า AI พร้อมระบบป้องกันเฟรมค้าง
+            this.camera = new Camera(DOM.video, {
+                onFrame: async () => {
+                    const now = performance.now();
+                    if (this.hands && !this.isProcessingFrame && (now - this.lastProcessTime >= 30)) {
+                        this.isProcessingFrame = true;
+                        this.lastProcessTime = now;
+                        try {
+                            await this.hands.send({ image: DOM.video });
+                        } catch (e) {
+                            this.isProcessingFrame = false;
+                        }
+                    }
+                },
+                width: 640,
+                height: 480
+            });
+            await this.camera.start();
+
+        } catch (err) {
+            console.error('Camera/AI Error:', err);
+            DOM.statusCamera.textContent = '❌';
+            DOM.statusAi.textContent = '⏸️';
+            DOM.cameraErrorBox.style.display = 'block';
+            DOM.btnRetryCamera.style.display = 'inline-block';
+        }
+    },
+
+    onResults(results) {
+        if (!STATE.isAiReady) {
+            STATE.isAiReady = true;
+            DOM.statusAi.textContent = '✅';
+            if (STATE.isCameraReady) {
+                DOM.btnStartGame.style.display = 'inline-block';
+                AudioEngine.playSystemReady();
+            }
+        }
+
+        if (STATE.showSkeleton) {
+            if (DOM.skeletonCanvas.width !== window.innerWidth || DOM.skeletonCanvas.height !== window.innerHeight) {
+                DOM.skeletonCanvas.width = window.innerWidth;
+                DOM.skeletonCanvas.height = window.innerHeight;
+            }
+            DOM.skeletonCtx.clearRect(0, 0, DOM.skeletonCanvas.width, DOM.skeletonCanvas.height);
+        }
+
+        if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+            const landmarks = results.multiHandLandmarks[0];
+            STATE.handDetected = true;
+            STATE.lastHandSeenTime = performance.now();
+
+            // คำนวณจุดกึ่งกลางฝ่ามือ
+            const palmIndices = [0, 5, 9, 17];
+            let sumX = 0, sumY = 0;
+            palmIndices.forEach(idx => {
+                sumX += landmarks[idx].x;
+                sumY += landmarks[idx].y;
+            });
+            const normX = sumX / palmIndices.length;
+            const normY = sumY / palmIndices.length;
+
+            // แปลงพิกัด Normalized (0..1) เป็นพิกัด Three.js World Space (Mirror X)
+            const mirroredX = 1.0 - normX;
+            const worldX = (mirroredX - 0.5) * ThreeScene.worldWidth;
+            const worldY = (0.5 - normY) * ThreeScene.worldHeight;
+
+            STATE.handTargetPos.set(worldX, worldY, 0);
+
+            if (DOM.handStatus.dataset.state !== 'ready') {
+                DOM.handStatus.dataset.state = 'ready';
+                DOM.handStatus.textContent = '✋ มือ: พร้อมใช้งาน';
+                DOM.handStatus.className = 'hud-item ready';
+            }
+
+            if (STATE.showSkeleton) {
+                this.drawHandSkeleton(DOM.skeletonCtx, landmarks, DOM.skeletonCanvas.width, DOM.skeletonCanvas.height);
+            }
+        } else {
+            if (performance.now() - STATE.lastHandSeenTime > 280) {
+                STATE.handDetected = false;
+                if (DOM.handStatus.dataset.state !== 'waiting') {
+                    DOM.handStatus.dataset.state = 'waiting';
+                    DOM.handStatus.textContent = '✋ มือ: กรุณายกมือขึ้นหน้ากล้อง';
+                    DOM.handStatus.className = 'hud-item waiting';
+                }
+            }
+        }
+    },
+
+    drawHandSkeleton(ctx, landmarks, w, h) {
+        const connections = [
+            [0,1],[1,2],[2,3],[3,4],
+            [0,5],[5,6],[6,7],[7,8],
+            [5,9],[9,10],[10,11],[11,12],
+            [9,13],[13,14],[14,15],[15,16],
+            [13,17],[17,18],[18,19],[19,20],[0,17]
+        ];
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 3;
+        connections.forEach(([a, b]) => {
+            ctx.beginPath();
+            ctx.moveTo(landmarks[a].x * w, landmarks[a].y * h);
+            ctx.lineTo(landmarks[b].x * w, landmarks[b].y * h);
+            ctx.stroke();
+        });
+
+        ctx.fillStyle = '#facc15';
+        landmarks.forEach(pt => {
+            ctx.beginPath();
+            ctx.arc(pt.x * w, pt.y * h, 5, 0, Math.PI * 2);
+            ctx.fill();
+        });
+    }
+};
+
+/* ==========================================================================
+   8. GAME LOGIC (ตรรกะการเล่นเกม การสุ่มไม่ซ้ำ การจับลาก และการให้คะแนน)
+   ========================================================================== */
+const GameLogic = {
+    // สุ่มคำศัพท์ 10 ข้อแบบไม่ซ้ำกันในแต่ละรอบที่เล่น
+    prepareQuestionDeck() {
+        if (STATE.unusedVocabulary.length < CONFIG.TOTAL_QUESTIONS) {
+            STATE.unusedVocabulary = [...VOCABULARY_BANK];
+        }
+
+        const livingPool = STATE.unusedVocabulary.filter(item => item.type === 'living');
+        const nonLivingPool = STATE.unusedVocabulary.filter(item => item.type === 'nonliving');
+
+        const shuffle = (arr) => [...arr].sort(() => Math.random() - 0.5);
+
+        let selected = [];
+        if (livingPool.length >= 5 && nonLivingPool.length >= 5) {
+            selected = [
+                ...shuffle(livingPool).slice(0, 5),
+                ...shuffle(nonLivingPool).slice(0, 5)
+            ];
+        } else {
+            selected = shuffle(STATE.unusedVocabulary).slice(0, CONFIG.TOTAL_QUESTIONS);
+        }
+
+        // หักคำศัพท์ที่เลือกออกไปจากคลังคำที่ยังไม่ถูกใช้
+        const selectedWords = new Set(selected.map(item => item.word));
+        STATE.unusedVocabulary = STATE.unusedVocabulary.filter(item => !selectedWords.has(item.word));
+
+        STATE.questionDeck = shuffle(selected);
+    },
+
+    startGame() {
+        AudioEngine.init();
+        AudioEngine.playGameStart();
+
+        DOM.startScreen.style.display = 'none';
+        DOM.endScreen.style.display = 'none';
+
+        STATE.score = 0;
+        STATE.questionIndex = 0;
+        STATE.elapsedSeconds = 0;
+        STATE.isPlaying = true;
+        STATE.bubbleActive = false;
+        STATE.bubbleLocked = false;
+        STATE.isGrabbingBubble = false;
+
+        this.prepareQuestionDeck();
+        this.updateHud();
+        this.startTimer();
+        this.nextQuestion();
+    },
+
+    startTimer() {
+        if (STATE.timerInterval) clearInterval(STATE.timerInterval);
+        DOM.hudTimer.textContent = '⏱️ 00:00';
+        STATE.timerInterval = setInterval(() => {
+            if (!STATE.isPlaying) return;
+            STATE.elapsedSeconds++;
+            const mins = String(Math.floor(STATE.elapsedSeconds / 60)).padStart(2, '0');
+            const secs = String(STATE.elapsedSeconds % 60).padStart(2, '0');
+            DOM.hudTimer.textContent = `⏱️ ${mins}:${secs}`;
+        }, 1000);
+    },
+
+    nextQuestion() {
+        if (!STATE.isPlaying) return;
+
+        if (STATE.questionIndex >= CONFIG.TOTAL_QUESTIONS) {
+            this.endGame();
+            return;
+        }
+
+        STATE.currentItem = STATE.questionDeck[STATE.questionIndex];
+        STATE.questionIndex++;
+        this.updateHud();
+
+        // ตั้งค่าตำแหน่งเริ่มต้นของฟองสบู่ที่ด้านล่างกลางจอ
+        const startY = -(ThreeScene.worldHeight * 0.5) - CONFIG.BUBBLE_RADIUS;
+        const startX = (Math.random() - 0.5) * (ThreeScene.worldWidth * 0.22);
+
+        STATE.bubblePos.set(startX, startY, 0);
+        STATE.bubbleVel.set(0, CONFIG.BUBBLE_RISE_SPEED, 0);
+        STATE.bubbleSwayOffset = Math.random() * Math.PI * 2;
+        STATE.bubbleLocked = false;
+        STATE.isGrabbingBubble = false;
+        STATE.bubbleActive = true;
+
+        // สร้างโมเดล 3D และแสดงป้ายคำศัพท์
+        ThreeScene.buildVocabularyModel(STATE.currentItem.model);
+        ThreeScene.bubbleShell.material.color.setHex(0xe0f2fe);
+        ThreeScene.bubbleShell.material.emissive.setHex(0x38bdf8);
+        ThreeScene.bubbleShell.material.emissiveIntensity = 0.18;
+        ThreeScene.bubbleGroup.scale.setScalar(1.0);
+        ThreeScene.bubbleGroup.position.copy(STATE.bubblePos);
+        ThreeScene.bubbleGroup.visible = true;
+
+        DOM.bubbleLabel.textContent = STATE.currentItem.word;
+        DOM.bubbleLabel.style.display = 'block';
+
+        AudioEngine.playBubbleSpawn();
+    },
+
+    updateHud() {
+        DOM.hudScore.textContent = `⭐ ${STATE.score} คะแนน`;
+        const currentQ = Math.min(STATE.questionIndex, CONFIG.TOTAL_QUESTIONS);
+        DOM.hudQuestion.textContent = `ข้อที่ ${currentQ} / ${CONFIG.TOTAL_QUESTIONS}`;
+    },
+
+    showBanner(text, type) {
+        if (STATE.bannerTimeout) clearTimeout(STATE.bannerTimeout);
+        DOM.feedbackBanner.textContent = text;
+        DOM.feedbackBanner.className = type;
+        DOM.feedbackBanner.style.display = 'block';
+
+        STATE.bannerTimeout = setTimeout(() => {
+            DOM.feedbackBanner.style.display = 'none';
+        }, 2500);
+    },
+
+    showScorePopup(text, screenX, screenY, isPositive) {
+        const el = document.createElement('div');
+        el.className = `score-popup ${isPositive ? 'plus' : 'minus'}`;
+        el.textContent = text;
+        el.style.left = `${screenX}px`;
+        el.style.top = `${screenY}px`;
+        document.getElementById('game-container').appendChild(el);
+        setTimeout(() => el.remove(), 1000);
+    },
+
+    // อัปเดตการเคลื่อนที่และการจับลากฟองสบู่ด้วยมือผู้เล่น
+    updateBubblePhysics(time, dt) {
+        if (!STATE.bubbleActive || !STATE.isPlaying) return;
+
+        if (!STATE.bubbleLocked) {
+            if (STATE.handDetected) {
+                const dist = STATE.handCurrentPos.distanceTo(STATE.bubblePos);
+                const grabRange = STATE.isGrabbingBubble
+                    ? (CONFIG.BUBBLE_RADIUS + CONFIG.HAND_RADIUS) * 1.65
+                    : (CONFIG.BUBBLE_RADIUS + CONFIG.HAND_RADIUS) * 1.15;
+
+                if (dist < grabRange) {
+                    if (!STATE.isGrabbingBubble) {
+                        STATE.isGrabbingBubble = true;
+                        ThreeScene.bubbleShell.material.emissive.setHex(0xfacc15);
+                        ThreeScene.bubbleShell.material.emissiveIntensity = 0.35;
+                        ThreeScene.bubbleGroup.scale.setScalar(1.08);
+                        if (time - STATE.lastTouchSoundTime > 200) {
+                            AudioEngine.playBubbleTouch();
+                            STATE.lastTouchSoundTime = time;
+                        }
+                    }
+                    const followFactor = 1 - Math.pow(0.001, dt);
+                    STATE.bubblePos.lerp(STATE.handCurrentPos, followFactor);
+                    STATE.bubbleVel.set(0, CONFIG.BUBBLE_RISE_SPEED, 0);
+                } else if (STATE.isGrabbingBubble) {
+                    STATE.isGrabbingBubble = false;
+                    ThreeScene.bubbleShell.material.emissive.setHex(0x38bdf8);
+                    ThreeScene.bubbleShell.material.emissiveIntensity = 0.18;
+                    ThreeScene.bubbleGroup.scale.setScalar(1.0);
+                }
+            } else if (STATE.isGrabbingBubble) {
+                STATE.isGrabbingBubble = false;
+                ThreeScene.bubbleShell.material.emissive.setHex(0x38bdf8);
+                ThreeScene.bubbleShell.material.emissiveIntensity = 0.18;
+                ThreeScene.bubbleGroup.scale.setScalar(1.0);
+            }
+
+            if (!STATE.isGrabbingBubble) {
+                const swayX = Math.sin(time * 0.001 * CONFIG.BUBBLE_SWAY_SPEED + STATE.bubbleSwayOffset) * 0.45 * dt;
+                STATE.bubblePos.x += (STATE.bubbleVel.x * dt) + swayX;
+                STATE.bubblePos.y += STATE.bubbleVel.y * dt;
+
+                STATE.bubbleVel.x *= Math.pow(0.05, dt);
+                STATE.bubbleVel.y += (CONFIG.BUBBLE_RISE_SPEED - STATE.bubbleVel.y) * Math.min(1, 3.0 * dt);
+            }
+        }
+
+        ThreeScene.bubbleGroup.position.copy(STATE.bubblePos);
+        ThreeScene.innerModelGroup.rotation.y += 1.2 * dt;
+
+        const topOfBubble = STATE.bubblePos.clone().add(new THREE.Vector3(0, CONFIG.BUBBLE_RADIUS + 0.15, 0));
+        const screenPos = ThreeScene.worldToScreen(topOfBubble);
+        DOM.bubbleLabel.style.left = `${Math.round(screenPos.x)}px`;
+        DOM.bubbleLabel.style.top = `${Math.round(screenPos.y)}px`;
+
+        if (!STATE.bubbleLocked) {
+            const halfW = ThreeScene.worldWidth * 0.5;
+            const halfH = ThreeScene.worldHeight * 0.5;
+
+            if (STATE.bubblePos.x <= halfW * CONFIG.LEFT_ZONE_BOUNDARY) {
+                this.handleZoneEntry('living');
+            } else if (STATE.bubblePos.x >= halfW * CONFIG.RIGHT_ZONE_BOUNDARY) {
+                this.handleZoneEntry('nonliving');
+            } else if (STATE.bubblePos.y > halfH + CONFIG.BUBBLE_RADIUS * 1.1) {
+                this.handleTimeout();
+            }
+        }
+    },
+
+    handleZoneEntry(chosenZone) {
+        STATE.bubbleLocked = true;
+        STATE.isGrabbingBubble = false;
+        ThreeScene.bubbleGroup.scale.setScalar(1.0);
+
+        const isCorrect = STATE.currentItem && STATE.currentItem.type === chosenZone;
+        const screenPos = ThreeScene.worldToScreen(STATE.bubblePos);
+
+        if (isCorrect) {
+            STATE.score += CONFIG.POINTS_CORRECT;
+            this.updateHud();
+            AudioEngine.playCorrect();
+            ThreeScene.spawnStarParticles(STATE.bubblePos);
+
+            ThreeScene.bubbleGroup.visible = false;
+            DOM.bubbleLabel.style.display = 'none';
+            STATE.bubbleActive = false;
+
+            this.showBanner(`🎉 เก่งมาก! "${STATE.currentItem.word}" ${STATE.currentItem.reason}`, 'success');
+            this.showScorePopup(`+${CONFIG.POINTS_CORRECT}`, screenPos.x, screenPos.y, true);
+
+            setTimeout(() => {
+                if (STATE.isPlaying) {
+                    this.nextQuestion();
+                }
+            }, 1100);
+        } else {
+            STATE.score = Math.max(0, STATE.score - CONFIG.POINTS_WRONG);
+            this.updateHud();
+            AudioEngine.playWrong();
+
+            ThreeScene.bubbleShell.material.color.setHex(0xfca5a5);
+            ThreeScene.bubbleShell.material.emissive.setHex(0xef4444);
+            ThreeScene.bubbleShell.material.emissiveIntensity = 0.45;
+
+            this.showBanner(`💡 ลองใหม่นะ! "${STATE.currentItem.word}" ${STATE.currentItem.reason}`, 'error');
+            this.showScorePopup(`-${CONFIG.POINTS_WRONG}`, screenPos.x, screenPos.y, false);
+
+            STATE.isGrabbingBubble = false;
+            ThreeScene.bubbleGroup.scale.setScalar(1.0);
+            STATE.bubblePos.x = chosenZone === 'living' ? -ThreeScene.worldWidth * 0.12 : ThreeScene.worldWidth * 0.12;
+            STATE.bubbleVel.set(chosenZone === 'living' ? 4.5 : -4.5, CONFIG.BUBBLE_RISE_SPEED, 0);
+
+            setTimeout(() => {
+                if (!STATE.isPlaying) return;
+                ThreeScene.bubbleShell.material.color.setHex(0xe0f2fe);
+                ThreeScene.bubbleShell.material.emissive.setHex(0x38bdf8);
+                ThreeScene.bubbleShell.material.emissiveIntensity = 0.18;
+                STATE.bubbleLocked = false;
+            }, 650);
+        }
+    },
+
+    handleTimeout() {
+        STATE.bubbleLocked = true;
+        STATE.isGrabbingBubble = false;
+        ThreeScene.bubbleGroup.visible = false;
+        DOM.bubbleLabel.style.display = 'none';
+        STATE.bubbleActive = false;
+
+        STATE.score = Math.max(0, STATE.score - CONFIG.POINTS_WRONG);
+        this.updateHud();
+        AudioEngine.playWrong();
+
+        this.showBanner(`⏰ หมดเวลาข้อนี้! "${STATE.currentItem.word}" ${STATE.currentItem.reason}`, 'error');
+
+        setTimeout(() => {
+            if (STATE.isPlaying) {
+                this.nextQuestion();
+            }
+        }, 1100);
+    },
+
+    endGame() {
+        STATE.isPlaying = false;
+        STATE.bubbleActive = false;
+        ThreeScene.bubbleGroup.visible = false;
+        DOM.bubbleLabel.style.display = 'none';
+        if (STATE.timerInterval) clearInterval(STATE.timerInterval);
+
+        AudioEngine.playFanfare();
+
+        const maxScore = CONFIG.TOTAL_QUESTIONS * CONFIG.POINTS_CORRECT;
+        DOM.endScore.textContent = `ได้คะแนน ${STATE.score} / ${maxScore}`;
+
+        if (STATE.score >= 80) {
+            DOM.endMedal.textContent = '🥇';
+            DOM.endStars.textContent = '⭐⭐⭐';
+            DOM.endMessage.textContent = 'สุดยอดนักสำรวจ! แยกสิ่งมีชีวิตได้เก่งมากเลย!';
+        } else if (STATE.score >= 50) {
+            DOM.endMedal.textContent = '🥈';
+            DOM.endStars.textContent = '⭐⭐';
+            DOM.endMessage.textContent = 'เก่งมากจ้า! ฝึกฝนอีกนิดจะได้เหรียญทองแน่นอน!';
+        } else {
+            DOM.endMedal.textContent = '🥉';
+            DOM.endStars.textContent = '⭐';
+            DOM.endMessage.textContent = 'พยายามได้ดีมาก! มาลองสำรวจใหม่อีกรอบนะจ๊ะ!';
+        }
+
+        DOM.endScreen.style.display = 'flex';
+    }
+};
+
+/* ==========================================================================
+   9. ANIMATION LOOP & EVENT LISTENERS (ลูปหลักของเกมและการเชื่อมต่อปุ่ม)
+   ========================================================================== */
+function animate(time) {
+    requestAnimationFrame(animate);
+
+    if (!STATE.lastFrameTime) STATE.lastFrameTime = time;
+    const dt = Math.min((time - STATE.lastFrameTime) / 1000, 0.1);
+    STATE.lastFrameTime = time;
+
+    // อัปเดตตำแหน่งมือแบบ Lerp เพื่อความนุ่มนวลไม่สั่นกระตุก
+    if (STATE.handDetected) {
+        const lerpAlpha = 1 - Math.pow(1 - CONFIG.HAND_LERP_FACTOR, dt * 60);
+        STATE.handCurrentPos.lerp(STATE.handTargetPos, lerpAlpha);
+    }
+
+    // อัปเดตฟิสิกส์ฟองสบู่และพาร์ติเคิล
+    GameLogic.updateBubblePhysics(time, dt);
+    ThreeScene.updateParticles(dt);
+
+    // เรนเดอร์ฉาก 3D
+    ThreeScene.renderer.render(ThreeScene.scene, ThreeScene.camera);
+}
+
+// เชื่อมต่อปุ่มกด UI
+DOM.btnStartGame.addEventListener('click', () => GameLogic.startGame());
+DOM.btnPlayAgain.addEventListener('click', () => GameLogic.startGame());
+DOM.btnRetryCamera.addEventListener('click', () => {
+    AudioEngine.playUiPop();
+    HandTracker.init();
+});
+
+DOM.btnRestart.addEventListener('click', () => {
+    if (!STATE.isCameraReady || !STATE.isAiReady) return;
+    GameLogic.startGame();
+});
+
+DOM.btnSound.addEventListener('click', () => {
+    STATE.soundEnabled = !STATE.soundEnabled;
+    DOM.btnSound.textContent = STATE.soundEnabled ? '🔊 เสียง: เปิด' : '🔇 เสียง: ปิด';
+    DOM.btnSound.className = `ctrl-btn ${STATE.soundEnabled ? 'on' : 'off'}`;
+    AudioEngine.playToggle(STATE.soundEnabled);
+});
+
+DOM.btnSkeleton.addEventListener('click', () => {
+    STATE.showSkeleton = !STATE.showSkeleton;
+    DOM.btnSkeleton.textContent = STATE.showSkeleton ? '🦴 โครงกระดูกมือ: เปิด' : '🦴 โครงกระดูกมือ: ปิด';
+    DOM.btnSkeleton.className = `ctrl-btn ${STATE.showSkeleton ? 'on' : 'off'}`;
+    if (!STATE.showSkeleton) {
+        DOM.skeletonCtx.clearRect(0, 0, DOM.skeletonCanvas.width, DOM.skeletonCanvas.height);
+    }
+    AudioEngine.playToggle(STATE.showSkeleton);
+});
+
+// เริ่มต้นระบบทั้งหมดเมื่อโหลดหน้าเว็บเสร็จสมบูรณ์
+window.onload = function () {
+    ThreeScene.init();
+    HandTracker.init();
+    requestAnimationFrame(animate);
+};
+</script>
+</body>
+</html>
